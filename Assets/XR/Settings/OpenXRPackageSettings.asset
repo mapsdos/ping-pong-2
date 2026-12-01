@@ -34,7 +34,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1927c045052a06d49a9b21fdcaa26db6, type: 3}
   m_Name: MetaXRFeature Standalone
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Feature
   version: 0.0.1
   featureIdInternal: com.meta.openxr.feature.metaxr
@@ -219,8 +219,8 @@ MonoBehaviour:
   - {fileID: 1758901085378970806}
   - {fileID: 7799333193812069433}
   - {fileID: 7917961696415191412}
-  - {fileID: -4000714268389544273}
-  - {fileID: -3230247046611610426}
+  - {fileID: -2556087596295900771}
+  - {fileID: 8680140250248084353}
   - {fileID: -8415028723466605579}
   - {fileID: -4869036090058720562}
   - {fileID: 7188725543744087520}
@@ -232,20 +232,20 @@ MonoBehaviour:
   - {fileID: -7190441803523775356}
   - {fileID: 8851258427283452296}
   - {fileID: -7506106338354966582}
-  - {fileID: -4930393012443951731}
+  - {fileID: 6090017826251390911}
   - {fileID: 5800015781213557068}
-  - {fileID: -6937586049934834753}
+  - {fileID: -5381608266218287987}
   - {fileID: -1485364495249660114}
-  - {fileID: -4268576990059136926}
+  - {fileID: -4176092949499280629}
   - {fileID: -1779288314302404797}
   - {fileID: 2968678738590059498}
   - {fileID: -1000362941402472765}
   - {fileID: 1057144296446113577}
-  - {fileID: -2197028277221040251}
+  - {fileID: 100874857812816481}
   - {fileID: -4680964834001888604}
   - {fileID: 6521708357804657457}
   - {fileID: 2349623251706211319}
-  - {fileID: -1313591473464512785}
+  - {fileID: 8640709430887903691}
   customLoaderName: 
   m_renderMode: 1
   m_latencyOptimization: 0
@@ -340,7 +340,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f647cc0545697264a9878224faada6d5, type: 3}
   m_Name: MetaQuestFeature Android
   m_EditorClassIdentifier: Unity.XR.OpenXR.Features.MetaQuestSupport::UnityEngine.XR.OpenXR.Features.MetaQuestSupport.MetaQuestFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta Quest Support
   version: 1.0.0
   featureIdInternal: com.unity.openxr.feature.metaquest
@@ -480,7 +480,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: feeef8d85de8db242bdda70cc7ff5acd, type: 3}
   m_Name: OculusTouchControllerProfile Standalone
   m_EditorClassIdentifier: Unity.XR.OpenXR::UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Oculus Touch Controller Profile
   version: 0.0.1
   featureIdInternal: com.unity.openxr.feature.input.oculustouch
@@ -723,7 +723,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: feeef8d85de8db242bdda70cc7ff5acd, type: 3}
   m_Name: OculusTouchControllerProfile Android
   m_EditorClassIdentifier: Unity.XR.OpenXR::UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Oculus Touch Controller Profile
   version: 0.0.1
   featureIdInternal: com.unity.openxr.feature.input.oculustouch
@@ -855,7 +855,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4710975c7840e7d499bbb3757c22b0a5, type: 3}
   m_Name: MetaXRSubsampledLayout Android
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRSubsampledLayout
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Subsampled Layout
   version: 0.0.1
   featureIdInternal: com.meta.openxr.feature.subsampledLayout
@@ -922,7 +922,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1927c045052a06d49a9b21fdcaa26db6, type: 3}
   m_Name: MetaXRFeature Standalone
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Feature
   version: 0.0.1
   featureIdInternal: com.meta.openxr.feature.metaxr
@@ -1443,7 +1443,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b8f7a7b4a7bf27d4d96b8eb673f5174e, type: 3}
   m_Name: OculusTouchControllerProximityProfile Android
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.OculusTouchControllerProximityProfile
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Oculus Touch Controller Proximity Interaction
   version: 0.0.1
   featureIdInternal: com.meta.openxr.feature.input.oculustouch.proximity
@@ -1604,7 +1604,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: feeef8d85de8db242bdda70cc7ff5acd, type: 3}
   m_Name: OculusTouchControllerProfile Android
   m_EditorClassIdentifier: Unity.XR.OpenXR::UnityEngine.XR.OpenXR.Features.Interactions.OculusTouchControllerProfile
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Oculus Touch Controller Profile
   version: 0.0.1
   featureIdInternal: com.unity.openxr.feature.input.oculustouch
@@ -1627,11 +1627,11 @@ MonoBehaviour:
   m_Name: HPReverbG2ControllerProfile Standalone
   m_EditorClassIdentifier: Unity.XR.OpenXR::UnityEngine.XR.OpenXR.Features.Interactions.HPReverbG2ControllerProfile
   m_enabled: 0
-  nameUi: 
-  version: 
-  featureIdInternal: 
-  openxrExtensionStrings: 
-  company: 
+  nameUi: HP Reverb G2 Controller Profile
+  version: 0.0.1
+  featureIdInternal: com.unity.openxr.feature.input.hpreverb
+  openxrExtensionStrings: XR_EXT_hp_mixed_reality_controller
+  company: Unity
   priority: 0
   targetOpenXRApiVersion: 
   required: 0
@@ -1648,7 +1648,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1927c045052a06d49a9b21fdcaa26db6, type: 3}
   m_Name: MetaXRFeature Standalone
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Feature
   version: 0.0.1
   featureIdInternal: com.meta.openxr.feature.metaxr
@@ -1877,7 +1877,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1927c045052a06d49a9b21fdcaa26db6, type: 3}
   m_Name: MetaXRFeature Android
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Feature
   version: 0.0.1
   featureIdInternal: com.meta.openxr.feature.metaxr
@@ -2229,7 +2229,7 @@ MonoBehaviour:
   m_symmetricProjection: 0
   m_optimizeMultiviewRenderRegions: 0
   m_multiviewRenderRegionsOptimizationMode: 0
-  m_hasMigratedMultiviewRenderRegionSetting: 0
+  m_hasMigratedMultiviewRenderRegionSetting: 1
   m_foveatedRenderingApi: 1
   m_useOpenXRPredictedTime: 1
 --- !u!114 &4599188510265854390
@@ -2427,7 +2427,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1927c045052a06d49a9b21fdcaa26db6, type: 3}
   m_Name: MetaXRFeature Android
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Feature
   version: 0.0.1
   featureIdInternal: com.meta.openxr.feature.metaxr
@@ -2736,35 +2736,35 @@ MonoBehaviour:
   - {fileID: 3694061423797540655}
   - {fileID: 3275195469970616945}
   - {fileID: 4163713800427149044}
-  - {fileID: 4698233646099973906}
+  - {fileID: 5001262376529263615}
   - {fileID: 5346413978008575326}
   - {fileID: 4678173510271988393}
   - {fileID: 8805405471074180779}
   - {fileID: -5944668026437857093}
   - {fileID: 3324709802829488386}
   - {fileID: -4310249878360265288}
-  - {fileID: -6859708596608023595}
-  - {fileID: -4379402548553965436}
+  - {fileID: 7598579423588397192}
+  - {fileID: 2305959285757311463}
   - {fileID: -5533282419003591589}
   - {fileID: 3874063923147821333}
-  - {fileID: -5218870723518627569}
-  - {fileID: -1361814807601779125}
+  - {fileID: 1470485490735004429}
+  - {fileID: 8249865684317915691}
   - {fileID: -8270430345795420309}
   - {fileID: 3371538523357199264}
-  - {fileID: 4599188510265854390}
-  - {fileID: -8736342916295224867}
-  - {fileID: 2974726296067404714}
+  - {fileID: 5907601135881931801}
+  - {fileID: 1402137296578338010}
+  - {fileID: 7074258246884095795}
   - {fileID: 8658453819211325479}
   - {fileID: 722830574829967035}
   - {fileID: -4878784625447037528}
   - {fileID: -4102679550755252685}
   - {fileID: 5696097183707196636}
-  - {fileID: -106396772973919601}
+  - {fileID: 1028221300552786030}
   - {fileID: 1537079515562706386}
   - {fileID: 3696122912977803503}
   - {fileID: 7238172959669677650}
   - {fileID: 3677088502920878567}
-  - {fileID: -7214957889370703200}
+  - {fileID: 8713462547241316730}
   customLoaderName: 
   m_renderMode: 1
   m_latencyOptimization: 0
