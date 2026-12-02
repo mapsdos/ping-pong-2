@@ -1,10 +1,12 @@
 using System.Collections.Generic;
+using Meta.XR.MRUtilityKit;
 using UnityEngine;
 
 /// <summary>
 /// Draws 3D strokes while holding a three-finger pinch (thumb + index + middle).
-/// Uses Meta OVRPlugin with OpenXR/OVR bone-id remapping so the pencil follows
-/// those three fingers only — not ring/pinky. Middle-finger occlusion is sticky.
+/// Pencil appears on pinch; ink is only added while the tip overlaps a runtime
+/// MRUK/EffectMesh surface. Finished strokes disappear after a delay; circular
+/// strokes spawn the currently selected portal prefab.
 /// </summary>
 public class DrawWhileThreePinch : MonoBehaviour
 {
@@ -12,6 +14,21 @@ public class DrawWhileThreePinch : MonoBehaviour
     {
         Left = OVRPlugin.Hand.HandLeft,
         Right = OVRPlugin.Hand.HandRight
+    }
+
+    /// <summary>
+    /// Future portal picker can change this. For now only Speed is wired.
+    /// </summary>
+    public enum PortalType
+    {
+        Speed = 0
+        // Add more types later (e.g. Gravity, Bounce) and map them in GetPortalPrefab.
+    }
+
+    struct TimedStroke
+    {
+        public LineRenderer line;
+        public float destroyAt;
     }
 
     [Header("Hand")]
@@ -25,6 +42,47 @@ public class DrawWhileThreePinch : MonoBehaviour
     public LineRenderer linePrefab;
     public float minDistance = 0.01f;
     public float lineWidth = 0.004f;
+    [Tooltip("Finished strokes are destroyed after this many seconds.")]
+    public float strokeLifetimeSeconds = 3f;
+
+    [Header("Surface Contact")]
+    [Tooltip("Only draw while the tip is near MRUK/EffectMesh colliders (walls, furniture, global mesh).")]
+    public bool requireSurfaceContact = true;
+
+    [Tooltip("SphereCast radius used to find the wall.")]
+    public float surfaceProbeRadius = 0.02f;
+
+    [Tooltip("Max cast length when searching for a surface.")]
+    public float surfaceCastDistance = 0.12f;
+
+    [Tooltip("Tip must stay within this distance of the wall. Farther = stop drawing (no air ink).")]
+    public float maxSurfaceGap = 0.035f;
+
+    [Tooltip("Brief miss tolerance while still within maxSurfaceGap (seconds).")]
+    public float surfaceLostGraceSeconds = 0.12f;
+
+    [Tooltip("Smooth the ink point on the wall (higher = smoother, more lag).")]
+    public float drawPointSmoothing = 0.35f;
+
+    [Tooltip("Smooth surface normal to avoid spike jumps.")]
+    public float surfaceNormalSmoothing = 0.25f;
+
+    [Tooltip("Max ink movement per frame; clamps spikes.")]
+    public float maxDrawPointStep = 0.025f;
+
+    [Tooltip("Optional. Leave as Everything — room colliders are filtered by MRUKAnchor/MeshCollider, not by layer.")]
+    public LayerMask surfaceLayers = ~0;
+
+    [Header("Circle → Portal")]
+    public CircleRecognizer circleRecognizer;
+    [Tooltip("Which portal kind the next circle will create. Change this later from UI.")]
+    public PortalType activePortalType = PortalType.Speed;
+    public GameObject speedPortalPrefab;
+    [Tooltip("Extra multiplier on top of matching the drawn circle diameter.")]
+    public float portalDiameterScale = 1f;
+    public Vector3 portalEulerOffset = Vector3.zero;
+    [Tooltip("Nudge portal slightly off the wall along the surface normal.")]
+    public float portalSurfaceOffset = 0.02f;
 
     [Header("Three-Pinch Detection")]
     [Tooltip("PinchStrength needed on index+middle to START drawing.")]
@@ -53,7 +111,8 @@ public class DrawWhileThreePinch : MonoBehaviour
     public float rotationSmoothing = 0.25f;
     public float positionSmoothing = 0.25f;
     public Vector3 pencilModelEulerOffset = new Vector3(90f, 0f, 0f);
-    public Vector3 gripLocalOffset = new Vector3(0f, 0f, 0.02f);
+    public Vector3 gripAngleOffset = new Vector3(-12.25f, -6.6f, 0.0f);
+    public Vector3 gripLocalOffset = new Vector3(0f, -0.07f, 0.01f);
     public float pinchInward = 0.005f;
 
     [Header("Debug")]
@@ -62,20 +121,30 @@ public class DrawWhileThreePinch : MonoBehaviour
 
     LineRenderer current;
     readonly List<Vector3> points = new();
-    bool wasDrawingMode;
+    readonly List<TimedStroke> _timedStrokes = new();
+    bool wasPinching;
+    bool wasTouchingSurface;
     Quaternion smoothedRotation = Quaternion.identity;
     bool hasSmoothedRotation;
     Vector3 smoothedPosition;
     bool hasSmoothedPosition;
     int middleClearOpenFrames;
+    Vector3 _lastSurfaceNormal = Vector3.up;
+    Vector3 _smoothedSurfaceNormal = Vector3.up;
+    Vector3 _lastContactPoint;
+    Vector3 _smoothedDrawPoint;
+    bool _hasSmoothedDrawPoint;
+    Collider _lastSurfaceCollider;
+    float _surfaceLostTimer;
 
     Transform _trackingSpace;
     OVRPlugin.HandState _handState = new OVRPlugin.HandState();
     float _nextStatusLog;
     bool _loggedReady;
     bool _useOpenXRBones;
+    readonly Collider[] _overlapHits = new Collider[16];
+    Collider _tipCollider;
 
-    // Resolved bone ids for current skeleton version
     OVRPlugin.BoneId _thumbTipId;
     OVRPlugin.BoneId _indexTipId;
     OVRPlugin.BoneId _middleTipId;
@@ -89,11 +158,17 @@ public class DrawWhileThreePinch : MonoBehaviour
         _trackingSpace = rig != null ? rig.trackingSpace : null;
 
         ResolveBoneIds();
+        if (pencilTip != null)
+            _tipCollider = pencilTip.GetComponent<Collider>();
+
+        if (circleRecognizer == null)
+            circleRecognizer = GetComponent<CircleRecognizer>() ?? gameObject.AddComponent<CircleRecognizer>();
+
         SetPencilVisible(false);
 
         Debug.Log(
-            $"[DrawWhileThreePinch] Ready. hand={hand}, openXRBones={_useOpenXRBones}, " +
-            $"thumbTip={(int)_thumbTipId}, indexTip={(int)_indexTipId}, middleTip={(int)_middleTipId}",
+            $"[DrawWhileThreePinch] Ready. portalType={activePortalType}, " +
+            $"speedPortal={(speedPortalPrefab != null)}, strokeLifetime={strokeLifetimeSeconds}s",
             this);
         _loggedReady = true;
     }
@@ -127,6 +202,8 @@ public class DrawWhileThreePinch : MonoBehaviour
     {
         if (!_loggedReady) return;
 
+        CleanupExpiredStrokes();
+
         bool gotState = OVRPlugin.GetHandState(
             OVRPlugin.Step.Render,
             (OVRPlugin.Hand)hand,
@@ -144,71 +221,129 @@ public class DrawWhileThreePinch : MonoBehaviour
             _nextStatusLog = Time.unscaledTime + statusLogInterval;
             Debug.Log(
                 $"[DrawWhileThreePinch] tracked={tracked} index={indexPinch:F2} middle={middlePinch:F2} " +
-                $"middleReliable={middleReliable} drawing={wasDrawingMode}",
+                $"middleReliable={middleReliable} pinching={wasPinching} touching={wasTouchingSurface}",
                 this);
         }
 
         if (!tracked)
         {
-            // Whole hand lost: end stroke.
-            if (wasDrawingMode)
-                StopDrawing();
+            if (wasPinching)
+                StopPinching();
             return;
         }
 
-        bool drawingMode = EvaluateDrawingMode(indexPinch, middlePinch, middleReliable);
+        bool pinching = EvaluatePinching(indexPinch, middlePinch, middleReliable);
 
-        if (drawingMode && !wasDrawingMode)
+        if (pinching && !wasPinching)
         {
-            if (showDebugLogs) Debug.Log("[DrawWhileThreePinch] Start stroke", this);
+            if (showDebugLogs) Debug.Log("[DrawWhileThreePinch] Pencil out (pinch)", this);
             SetPencilVisible(true);
-            BeginStroke();
             middleClearOpenFrames = 0;
             hasSmoothedRotation = false;
             hasSmoothedPosition = false;
+            wasTouchingSurface = false;
+            _surfaceLostTimer = 0f;
+            _hasSmoothedDrawPoint = false;
         }
-        else if (!drawingMode && wasDrawingMode)
+        else if (!pinching && wasPinching)
         {
-            if (showDebugLogs) Debug.Log("[DrawWhileThreePinch] End stroke", this);
-            StopDrawing();
+            if (showDebugLogs) Debug.Log("[DrawWhileThreePinch] Pencil away (pinch end)", this);
+            StopPinching();
             return;
         }
 
-        wasDrawingMode = drawingMode;
-        if (!drawingMode) return;
+        wasPinching = pinching;
+        if (!pinching) return;
 
         if (!TryUpdatePencilFromThreeFingers(middleReliable))
             return;
 
-        Vector3 drawPoint = pencilTip != null ? pencilTip.position :
-            (TryGetBoneWorldPos(_indexTipId, out Vector3 tip) ? tip : smoothedPosition);
-        AddPoint(drawPoint);
+        Vector3 tipPos = pencilTip != null ? pencilTip.position : smoothedPosition;
+        Vector3 contactPoint = tipPos;
+        bool touching = !requireSurfaceContact || TryResolveSurfaceDrawPoint(tipPos, out contactPoint);
+
+        bool strokeActive = current != null;
+        if (touching && !strokeActive)
+        {
+            if (showDebugLogs) Debug.Log("[DrawWhileThreePinch] Start stroke (surface)", this);
+            BeginStroke();
+            _hasSmoothedDrawPoint = false;
+        }
+        else if (!touching && strokeActive)
+        {
+            if (showDebugLogs) Debug.Log("[DrawWhileThreePinch] End stroke (left surface)", this);
+            EndStroke();
+            _hasSmoothedDrawPoint = false;
+        }
+
+        wasTouchingSurface = touching;
+        if (!touching || current == null) return;
+
+        AddPoint(StabilizeDrawPoint(contactPoint));
     }
 
-    bool EvaluateDrawingMode(float indexPinch, float middlePinch, bool middleReliable)
+    Vector3 StabilizeDrawPoint(Vector3 rawPoint)
+    {
+        if (!_hasSmoothedDrawPoint)
+        {
+            _smoothedDrawPoint = rawPoint;
+            _hasSmoothedDrawPoint = true;
+            return rawPoint;
+        }
+
+        Vector3 target = rawPoint;
+        Vector3 delta = target - _smoothedDrawPoint;
+        float maxStep = Mathf.Max(0.001f, maxDrawPointStep);
+        if (delta.magnitude > maxStep)
+            target = _smoothedDrawPoint + delta.normalized * maxStep;
+
+        if (drawPointSmoothing > 0f)
+        {
+            float t = 1f - Mathf.Exp(-drawPointSmoothing / Mathf.Max(Time.deltaTime, 1e-6f));
+            _smoothedDrawPoint = Vector3.Lerp(_smoothedDrawPoint, target, t);
+        }
+        else
+        {
+            _smoothedDrawPoint = target;
+        }
+
+        return _smoothedDrawPoint;
+    }
+
+    void CleanupExpiredStrokes()
+    {
+        float now = Time.time;
+        for (int i = _timedStrokes.Count - 1; i >= 0; i--)
+        {
+            if (now < _timedStrokes[i].destroyAt)
+                continue;
+
+            if (_timedStrokes[i].line != null)
+                Destroy(_timedStrokes[i].line.gameObject);
+            _timedStrokes.RemoveAt(i);
+        }
+    }
+
+    bool EvaluatePinching(float indexPinch, float middlePinch, bool middleReliable)
     {
         bool thumbIndexStillTogether =
             TryGetBoneWorldPos(_thumbTipId, out Vector3 thumbTip) &&
             TryGetBoneWorldPos(_indexTipId, out Vector3 indexTip) &&
             Vector3.Distance(thumbTip, indexTip) <= thumbIndexReleaseDistance;
 
-        if (!wasDrawingMode)
+        if (!wasPinching)
         {
-            // Enter only with a clear three-finger pinch.
             return indexPinch >= pinchEnterThreshold &&
                    middlePinch >= pinchEnterThreshold &&
                    thumbIndexStillTogether;
         }
 
-        // --- Hold logic ---
-        // Always require thumb+index to stay close / index still pinching.
         if (!thumbIndexStillTogether || indexPinch < indexHoldThreshold)
         {
             middleClearOpenFrames = 0;
             return false;
         }
 
-        // Middle finger: sticky while occluded / low confidence.
         if (!middleReliable)
         {
             middleClearOpenFrames = 0;
@@ -230,7 +365,7 @@ public class DrawWhileThreePinch : MonoBehaviour
             middleClearOpenFrames++;
             if (middleClearOpenFrames >= middleReleaseConfirmFrames)
                 return false;
-            return true; // grace frames
+            return true;
         }
 
         middleClearOpenFrames = 0;
@@ -250,7 +385,6 @@ public class DrawWhileThreePinch : MonoBehaviour
                           TryGetBoneWorldPos(_middleTipId, out middleTip) &&
                           TryGetBoneWorldPos(_middleBaseId, out middleBase);
 
-        // Grip: centroid of the fingers that form the pencil hold.
         Vector3 gripMid = haveMiddle
             ? (thumbTip + indexTip + middleTip) / 3f
             : (thumbTip + indexTip) * 0.5f;
@@ -275,7 +409,6 @@ public class DrawWhileThreePinch : MonoBehaviour
         if (forward.sqrMagnitude < 1e-6f) forward = indexDir;
         forward.Normalize();
 
-        // Palm normal from thumb×index only — ring/pinky never contribute.
         Vector3 palmNormal = Vector3.Cross(indexDir, thumbDir);
         if (palmNormal.sqrMagnitude < 1e-6f)
             palmNormal = ToWorldRotation(_handState.RootPose.Orientation) * Vector3.up;
@@ -288,6 +421,8 @@ public class DrawWhileThreePinch : MonoBehaviour
         Quaternion targetRot = Quaternion.LookRotation(forward, palmNormal);
         if (pencilModelEulerOffset != Vector3.zero)
             targetRot *= Quaternion.Euler(pencilModelEulerOffset);
+        if (gripAngleOffset != Vector3.zero)
+            targetRot *= Quaternion.Euler(gripAngleOffset);
 
         Vector3 targetPos = gripMid + palmNormal * pinchInward + targetRot * gripLocalOffset;
 
@@ -327,14 +462,243 @@ public class DrawWhileThreePinch : MonoBehaviour
         return true;
     }
 
-    void StopDrawing()
+    bool TryResolveSurfaceDrawPoint(Vector3 tipPos, out Vector3 contactPoint)
+    {
+        contactPoint = tipPos;
+
+        // Hard stop: if we already know the wall plane and the tip is clearly away, stop ink.
+        if (current != null || wasTouchingSurface)
+        {
+            float gap = Mathf.Abs(Vector3.Dot(tipPos - _lastContactPoint, _smoothedSurfaceNormal));
+            if (gap > maxSurfaceGap)
+            {
+                _surfaceLostTimer = surfaceLostGraceSeconds + 1f;
+                return false;
+            }
+        }
+
+        if (TryCastToNearbySurface(tipPos, out RaycastHit hit))
+        {
+            float gap = hit.distance;
+            // SphereCast distance is to sphere touch; treat as gap.
+            if (gap <= maxSurfaceGap + surfaceProbeRadius)
+            {
+                ApplySurfaceHit(hit.collider, hit.point, hit.normal);
+                // Stable ink: project tip onto the hit plane (follows pencil path, not mesh jitter).
+                contactPoint = ProjectOntoPlane(tipPos, hit.point, _smoothedSurfaceNormal);
+                _surfaceLostTimer = 0f;
+                return true;
+            }
+        }
+
+        // Tip overlapping the collider volume.
+        if (IsTipOverlappingRoomSurface(tipPos, out Collider overlapped))
+        {
+            Vector3 intoWall = -GetStableNormal();
+            if (Physics.Raycast(
+                    tipPos - intoWall * 0.02f,
+                    intoWall,
+                    out RaycastHit overlapHit,
+                    maxSurfaceGap + 0.05f,
+                    surfaceLayers,
+                    QueryTriggerInteraction.Ignore) &&
+                IsRoomSurfaceCollider(overlapHit.collider))
+            {
+                ApplySurfaceHit(overlapHit.collider, overlapHit.point, overlapHit.normal);
+                contactPoint = ProjectOntoPlane(tipPos, overlapHit.point, _smoothedSurfaceNormal);
+                _surfaceLostTimer = 0f;
+                return true;
+            }
+
+            // Overlapping but ray failed: keep previous plane projection if still close.
+            if (_lastSurfaceCollider != null)
+            {
+                float gap = Mathf.Abs(Vector3.Dot(tipPos - _lastContactPoint, _smoothedSurfaceNormal));
+                if (gap <= maxSurfaceGap)
+                {
+                    contactPoint = ProjectOntoPlane(tipPos, _lastContactPoint, _smoothedSurfaceNormal);
+                    _surfaceLostTimer = 0f;
+                    return true;
+                }
+            }
+        }
+
+        // Short grace only if still within maxSurfaceGap of the plane AND a ray still finds the wall.
+        if (current == null && !wasTouchingSurface)
+            return false;
+
+        float planeGap = Mathf.Abs(Vector3.Dot(tipPos - _lastContactPoint, _smoothedSurfaceNormal));
+        if (planeGap > maxSurfaceGap)
+            return false;
+
+        _surfaceLostTimer += Time.deltaTime;
+        if (_surfaceLostTimer > surfaceLostGraceSeconds)
+            return false;
+
+        Vector3 dir = -GetStableNormal();
+        if (Physics.Raycast(
+                tipPos,
+                dir,
+                out RaycastHit graceHit,
+                maxSurfaceGap + 0.08f,
+                surfaceLayers,
+                QueryTriggerInteraction.Ignore) &&
+            IsRoomSurfaceCollider(graceHit.collider))
+        {
+            ApplySurfaceHit(graceHit.collider, graceHit.point, graceHit.normal);
+            contactPoint = ProjectOntoPlane(tipPos, graceHit.point, _smoothedSurfaceNormal);
+            return true;
+        }
+
+        // Last-resort micro-flicker: stay on plane, never advance into air along the normal.
+        contactPoint = ProjectOntoPlane(tipPos, _lastContactPoint, _smoothedSurfaceNormal);
+        return true;
+    }
+
+    bool TryCastToNearbySurface(Vector3 tipPos, out RaycastHit bestHit)
+    {
+        bestHit = default;
+        float radius = Mathf.Max(0.004f, surfaceProbeRadius);
+        Vector3 stableIntoWall = -GetStableNormal();
+
+        Vector3[] castDirs =
+        {
+            stableIntoWall,
+            -stableIntoWall,
+            pencilTip != null ? pencilTip.forward : Vector3.zero,
+            pencilTip != null ? -pencilTip.forward : Vector3.zero
+        };
+
+        float bestScore = float.MaxValue;
+        bool found = false;
+
+        for (int i = 0; i < castDirs.Length; i++)
+        {
+            Vector3 dir = castDirs[i];
+            if (dir.sqrMagnitude < 1e-6f) continue;
+            dir.Normalize();
+
+            // Prefer casts into the known wall.
+            float preference = Vector3.Dot(dir, stableIntoWall) > 0.5f ? 0f : 0.05f;
+
+            Vector3 origin = tipPos - dir * radius * 0.25f;
+            if (!Physics.SphereCast(
+                    origin,
+                    radius,
+                    dir,
+                    out RaycastHit hit,
+                    surfaceCastDistance,
+                    surfaceLayers,
+                    QueryTriggerInteraction.Ignore))
+                continue;
+
+            if (!IsRoomSurfaceCollider(hit.collider))
+                continue;
+
+            float score = hit.distance + preference;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestHit = hit;
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
+    bool IsTipOverlappingRoomSurface(Vector3 tipPos, out Collider overlapped)
+    {
+        overlapped = null;
+        float radius = Mathf.Max(0.004f, surfaceProbeRadius);
+        int count = Physics.OverlapSphereNonAlloc(
+            tipPos,
+            radius,
+            _overlapHits,
+            surfaceLayers,
+            QueryTriggerInteraction.Ignore);
+
+        for (int i = 0; i < count; i++)
+        {
+            if (!IsRoomSurfaceCollider(_overlapHits[i]))
+                continue;
+            overlapped = _overlapHits[i];
+            return true;
+        }
+
+        return false;
+    }
+
+    void ApplySurfaceHit(Collider col, Vector3 point, Vector3 normal)
+    {
+        _lastSurfaceCollider = col;
+        _lastContactPoint = point;
+        if (normal.sqrMagnitude > 1e-6f)
+        {
+            Vector3 n = normal.normalized;
+            // Keep normal facing toward the tip / room when possible.
+            if (Vector3.Dot(n, point - (pencilTip != null ? pencilTip.position : point)) > 0f)
+                n = -n;
+
+            _lastSurfaceNormal = n;
+            if (surfaceNormalSmoothing > 0f && wasTouchingSurface)
+            {
+                float t = 1f - Mathf.Exp(-surfaceNormalSmoothing / Mathf.Max(Time.deltaTime, 1e-6f));
+                _smoothedSurfaceNormal = Vector3.Slerp(_smoothedSurfaceNormal, n, t).normalized;
+            }
+            else
+            {
+                _smoothedSurfaceNormal = n;
+            }
+        }
+    }
+
+    Vector3 GetStableNormal()
+    {
+        return _smoothedSurfaceNormal.sqrMagnitude > 1e-6f
+            ? _smoothedSurfaceNormal.normalized
+            : (_lastSurfaceNormal.sqrMagnitude > 1e-6f ? _lastSurfaceNormal.normalized : Vector3.up);
+    }
+
+    static Vector3 ProjectOntoPlane(Vector3 point, Vector3 planePoint, Vector3 planeNormal)
+    {
+        Vector3 n = planeNormal.sqrMagnitude > 1e-6f ? planeNormal.normalized : Vector3.up;
+        return point - Vector3.Dot(point - planePoint, n) * n;
+    }
+
+    bool IsRoomSurfaceCollider(Collider hit)
+    {
+        if (hit == null || !hit.enabled)
+            return false;
+
+        if (_tipCollider != null && hit == _tipCollider)
+            return false;
+        if (pencilRoot != null && hit.transform.IsChildOf(pencilRoot))
+            return false;
+        if (pencilTip != null &&
+            (hit.transform == pencilTip || hit.transform.IsChildOf(pencilTip)))
+            return false;
+
+        if (hit.GetComponentInParent<MRUKAnchor>() != null)
+            return true;
+
+        if (hit is MeshCollider)
+            return true;
+
+        return false;
+    }
+
+    void StopPinching()
     {
         SetPencilVisible(false);
         EndStroke();
         hasSmoothedRotation = false;
         hasSmoothedPosition = false;
-        wasDrawingMode = false;
+        _hasSmoothedDrawPoint = false;
+        wasPinching = false;
+        wasTouchingSurface = false;
         middleClearOpenFrames = 0;
+        _surfaceLostTimer = 0f;
     }
 
     float GetPinch(OVRPlugin.HandFinger finger)
@@ -410,7 +774,138 @@ public class DrawWhileThreePinch : MonoBehaviour
 
     void EndStroke()
     {
+        if (current == null)
+        {
+            points.Clear();
+            return;
+        }
+
+        var finishedPoints = new List<Vector3>(points);
+        LineRenderer finishedLine = current;
+        Vector3 surfaceNormal = _lastSurfaceNormal;
+
         current = null;
         points.Clear();
+
+        TrySpawnPortalFromStroke(finishedPoints, surfaceNormal);
+
+        _timedStrokes.Add(new TimedStroke
+        {
+            line = finishedLine,
+            destroyAt = Time.time + strokeLifetimeSeconds
+        });
+    }
+
+    void TrySpawnPortalFromStroke(List<Vector3> strokePoints, Vector3 surfaceNormal)
+    {
+        if (circleRecognizer == null)
+            return;
+
+        if (!circleRecognizer.IsCircle(
+                strokePoints,
+                surfaceNormal,
+                out Vector3 center,
+                out float radius,
+                out Vector3 usedNormal))
+        {
+            if (showDebugLogs)
+                Debug.Log($"[DrawWhileThreePinch] Stroke not a circle (points={strokePoints.Count}).", this);
+            return;
+        }
+
+        GameObject prefab = GetPortalPrefab(activePortalType);
+        if (prefab == null)
+        {
+            Debug.LogWarning(
+                $"[DrawWhileThreePinch] No prefab assigned for portal type {activePortalType}.",
+                this);
+            return;
+        }
+
+        Vector3 normal = usedNormal.sqrMagnitude > 1e-6f
+            ? usedNormal.normalized
+            : (surfaceNormal.sqrMagnitude > 1e-6f ? surfaceNormal.normalized : Vector3.up);
+
+        // Snap center onto the drawing plane / last surface.
+        center = SnapCenterToSurface(center, normal);
+
+        // Face into the room (away from wall interior).
+        Vector3 up = Vector3.up;
+        if (Mathf.Abs(Vector3.Dot(normal, up)) > 0.95f)
+            up = Vector3.right;
+        Quaternion rotation = Quaternion.LookRotation(-normal, up);
+        if (portalEulerOffset != Vector3.zero)
+            rotation *= Quaternion.Euler(portalEulerOffset);
+
+        Vector3 position = center + normal * portalSurfaceOffset;
+        GameObject portal = Instantiate(prefab, position, rotation);
+
+        float targetDiameter = Mathf.Max(0.05f, radius * 2f * portalDiameterScale);
+        float meshDiameter = GetPrefabMeshDiameter(prefab);
+        float scale = targetDiameter / Mathf.Max(0.001f, meshDiameter);
+        portal.transform.localScale = Vector3.one * scale;
+
+        if (showDebugLogs)
+        {
+            Debug.Log(
+                $"[DrawWhileThreePinch] Circle → portal {activePortalType} " +
+                $"center={center} radius={radius:F3} targetDiameter={targetDiameter:F3} scale={scale:F3}",
+                this);
+        }
+    }
+
+    Vector3 SnapCenterToSurface(Vector3 center, Vector3 normal)
+    {
+        if (_lastSurfaceCollider != null)
+        {
+            Vector3 closest = _lastSurfaceCollider.ClosestPoint(center);
+            if ((closest - center).sqrMagnitude > 1e-8f)
+                return closest;
+        }
+
+        // Project onto last contact plane.
+        return center - Vector3.Dot(center - _lastContactPoint, normal) * normal;
+    }
+
+    static float GetPrefabMeshDiameter(GameObject prefab)
+    {
+        var filter = prefab.GetComponentInChildren<MeshFilter>();
+        if (filter != null && filter.sharedMesh != null)
+        {
+            Bounds b = filter.sharedMesh.bounds;
+            // Portal ring lies mostly in local XY for this pack.
+            return Mathf.Max(b.size.x, b.size.y, 0.001f);
+        }
+
+        var renderer = prefab.GetComponentInChildren<Renderer>();
+        if (renderer != null)
+        {
+            Bounds b = renderer.localBounds;
+            return Mathf.Max(b.size.x, b.size.y, 0.001f);
+        }
+
+        return 1f;
+    }
+
+    /// <summary>
+    /// Maps the selected portal type to a prefab. Extend this when adding more portal kinds.
+    /// </summary>
+    public GameObject GetPortalPrefab(PortalType type)
+    {
+        switch (type)
+        {
+            case PortalType.Speed:
+                return speedPortalPrefab;
+            default:
+                return speedPortalPrefab;
+        }
+    }
+
+    /// <summary>
+    /// Call later from UI to choose which portal the next circle creates.
+    /// </summary>
+    public void SetActivePortalType(PortalType type)
+    {
+        activePortalType = type;
     }
 }
