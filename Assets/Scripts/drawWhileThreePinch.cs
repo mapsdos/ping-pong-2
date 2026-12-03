@@ -78,11 +78,25 @@ public class DrawWhileThreePinch : MonoBehaviour
     [Tooltip("Which portal kind the next circle will create. Change this later from UI.")]
     public PortalType activePortalType = PortalType.Speed;
     public GameObject speedPortalPrefab;
-    [Tooltip("Extra multiplier on top of matching the drawn circle diameter.")]
+    [Tooltip("Multiplies the drawn circle diameter. 1 = portal matches the circle size.")]
     public float portalDiameterScale = 1f;
+    [Tooltip("Added to the target diameter in meters after scale. Tunable at runtime.")]
+    public float portalDiameterOffset = 0f;
+    [Tooltip("Extra rotation applied in portal local space after facing the room.")]
     public Vector3 portalEulerOffset = Vector3.zero;
-    [Tooltip("Nudge portal slightly off the wall along the surface normal.")]
+    [Tooltip("Position nudge in portal local space (X = right on wall, Y = up on wall, Z = into room). Same meaning on every surface.")]
+    public Vector3 portalPositionOffset = Vector3.zero;
+    [Tooltip("Nudge portal off the wall along the surface normal (world), independent of euler offset.")]
     public float portalSurfaceOffset = 0.02f;
+
+    [Header("Portal Spawn Debug (read-only at runtime)")]
+    [SerializeField] Vector3 lastCircleCenter;
+    [SerializeField] float lastCircleRadius;
+    [SerializeField] float lastCircleDiameter;
+    [SerializeField] float lastTargetDiameter;
+    [SerializeField] float lastAppliedScale;
+    [SerializeField] Vector3 lastPortalLocalOffsetApplied;
+    [SerializeField] Vector3 lastPortalWorldPosition;
 
     [Header("Three-Pinch Detection")]
     [Tooltip("PinchStrength needed on index+middle to START drawing.")]
@@ -837,19 +851,41 @@ public class DrawWhileThreePinch : MonoBehaviour
         if (portalEulerOffset != Vector3.zero)
             rotation *= Quaternion.Euler(portalEulerOffset);
 
-        Vector3 position = center + normal * portalSurfaceOffset;
-        GameObject portal = Instantiate(prefab, position, rotation);
+        // portalPositionOffset is local to the portal frame, so X/Y/Z mean the same
+        // on every wall (right / up / into room after LookRotation + euler).
+        Vector3 localOffsetWorld = rotation * portalPositionOffset;
+        Vector3 desiredCenter = center + localOffsetWorld + normal * portalSurfaceOffset;
+        GameObject portal = Instantiate(prefab, desiredCenter, rotation);
 
-        float targetDiameter = Mathf.Max(0.05f, radius * 2f * portalDiameterScale);
-        float meshDiameter = GetPrefabMeshDiameter(prefab);
+        float circleDiameter = radius * 2f;
+        float targetDiameter = Mathf.Max(0.05f, circleDiameter * portalDiameterScale + portalDiameterOffset);
+
+        // Measure diameter at scale 1 from the live instance (handles child meshes /
+        // removed children on scene prefab refs), then scale to match the circle.
+        portal.transform.localScale = Vector3.one;
+        float meshDiameter = GetPortalPlaneDiameter(portal);
         float scale = targetDiameter / Mathf.Max(0.001f, meshDiameter);
         portal.transform.localScale = Vector3.one * scale;
+
+        // Prefab pivot is often not the visual ring center; that offset scales with
+        // size and looks like "big portals spawn too high". Re-center after scale.
+        AlignPortalVisualCenter(portal, desiredCenter);
+
+        lastCircleCenter = center;
+        lastCircleRadius = radius;
+        lastCircleDiameter = circleDiameter;
+        lastTargetDiameter = targetDiameter;
+        lastAppliedScale = scale;
+        lastPortalLocalOffsetApplied = portalPositionOffset;
+        lastPortalWorldPosition = portal.transform.position;
 
         if (showDebugLogs)
         {
             Debug.Log(
                 $"[DrawWhileThreePinch] Circle → portal {activePortalType} " +
-                $"center={center} radius={radius:F3} targetDiameter={targetDiameter:F3} scale={scale:F3}",
+                $"center={center} radius={radius:F3} circleDiameter={circleDiameter:F3} " +
+                $"targetDiameter={targetDiameter:F3} scale={scale:F3} localOffset={portalPositionOffset} " +
+                $"pivot={portal.transform.position}",
                 this);
         }
     }
@@ -867,24 +903,67 @@ public class DrawWhileThreePinch : MonoBehaviour
         return center - Vector3.Dot(center - _lastContactPoint, normal) * normal;
     }
 
-    static float GetPrefabMeshDiameter(GameObject prefab)
+    /// <summary>
+    /// Diameter of the portal visuals in the portal's local plane (right/up), at current scale.
+    /// </summary>
+    static float GetPortalPlaneDiameter(GameObject portal)
     {
-        var filter = prefab.GetComponentInChildren<MeshFilter>();
-        if (filter != null && filter.sharedMesh != null)
+        if (!TryGetRendererBounds(portal, out Bounds worldBounds))
+            return 1f;
+
+        Transform t = portal.transform;
+        Vector3 c = worldBounds.center;
+        Vector3 e = worldBounds.extents;
+
+        float minR = float.PositiveInfinity, maxR = float.NegativeInfinity;
+        float minU = float.PositiveInfinity, maxU = float.NegativeInfinity;
+
+        for (int ix = -1; ix <= 1; ix += 2)
+        for (int iy = -1; iy <= 1; iy += 2)
+        for (int iz = -1; iz <= 1; iz += 2)
         {
-            Bounds b = filter.sharedMesh.bounds;
-            // Portal ring lies mostly in local XY for this pack.
-            return Mathf.Max(b.size.x, b.size.y, 0.001f);
+            Vector3 corner = c + new Vector3(e.x * ix, e.y * iy, e.z * iz);
+            float r = Vector3.Dot(corner, t.right);
+            float u = Vector3.Dot(corner, t.up);
+            if (r < minR) minR = r;
+            if (r > maxR) maxR = r;
+            if (u < minU) minU = u;
+            if (u > maxU) maxU = u;
         }
 
-        var renderer = prefab.GetComponentInChildren<Renderer>();
-        if (renderer != null)
+        return Mathf.Max(maxR - minR, maxU - minU, 0.001f);
+    }
+
+    /// <summary>
+    /// Shifts the portal in its local plane so renderer bounds center matches desiredCenter.
+    /// Compensates pivot/mesh offsets that grow with scale (without pulling into/out of the wall).
+    /// </summary>
+    static void AlignPortalVisualCenter(GameObject portal, Vector3 desiredCenter)
+    {
+        if (!TryGetRendererBounds(portal, out Bounds worldBounds))
+            return;
+
+        Vector3 delta = desiredCenter - worldBounds.center;
+        Transform t = portal.transform;
+        Vector3 planar =
+            Vector3.Dot(delta, t.right) * t.right +
+            Vector3.Dot(delta, t.up) * t.up;
+        portal.transform.position += planar;
+    }
+
+    static bool TryGetRendererBounds(GameObject root, out Bounds bounds)
+    {
+        var renderers = root.GetComponentsInChildren<Renderer>();
+        if (renderers == null || renderers.Length == 0)
         {
-            Bounds b = renderer.localBounds;
-            return Mathf.Max(b.size.x, b.size.y, 0.001f);
+            bounds = default;
+            return false;
         }
 
-        return 1f;
+        bounds = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++)
+            bounds.Encapsulate(renderers[i].bounds);
+        return true;
     }
 
     /// <summary>
